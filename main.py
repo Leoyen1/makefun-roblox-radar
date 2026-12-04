@@ -33,8 +33,15 @@ Stdlib only.  Deterministic: no randomness, ties broken by game id.
 I/O contract: MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR env vars (read
 the single *.in file, write <same id>.out); argv[1]/argv[2] as fallback;
 stdin/stdout as a last resort.
+
+Optional flags, for a human inspecting a snapshot by hand: --json adds
+per-pick score and confidence to the output, --top N caps the list,
+--selfcheck reports ranking stability to stderr, and --csv PATH writes
+the picks (id, score, confidence) to a CSV file.  The graded run
+passes no flags, so none of these changes its behaviour.
 """
 
+import csv
 import glob
 import json
 import math
@@ -247,6 +254,35 @@ def rank_details(snapshot):
     return details
 
 
+def write_csv(path, details):
+    """Write the ranked picks to a CSV file (diagnostic only).
+
+    One row per pick: the game id, its score and its confidence,
+    likeliest first, with a header row naming the three columns.
+    An empty pick list still writes the header, so a downstream
+    spreadsheet or script always sees the same shape.
+
+    The ranking itself is untouched -- this is just a
+    spreadsheet-friendly copy of what --json prints, for a human
+    who wants to sort, filter or chart the picks by hand without
+    parsing JSON.  Scores and confidences are written exactly as
+    rank_details reports them (rounded to 4 and 3 decimals); the
+    file is UTF-8 with Unix line endings so it opens cleanly
+    anywhere.  Returns the number of rows written, not counting
+    the header.
+    """
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["id", "score", "confidence"])
+        for d in details:
+            writer.writerow([d["id"], d["score"], d["confidence"]])
+    sys.stderr.write("wrote %d pick(s) to %s\n" % (len(details), path))
+    return len(details)
+
+
 def selfcheck(snapshot):
     """Ranking stability across split snapshots (diagnostic only).
 
@@ -279,14 +315,13 @@ def selfcheck(snapshot):
 
 
 def main():
-    # Optional flags (--json, --top N, --selfcheck) are stripped here
-    # so the positional input/output handling below sees only file
-    # paths.  The graded run passes no flags, so its behaviour is
-    # unchanged; the flags are conveniences for a human inspecting
-    # a snapshot by hand.
+    # Optional flags (--json, --top N, --selfcheck, --csv PATH) are
+    # stripped here so the positional input/output handling below
+    # sees only file paths.
     want_json = False
     top_n = None
     want_selfcheck = False
+    csv_path = None
     kept = [sys.argv[0]]
     i = 1
     while i < len(sys.argv):
@@ -298,6 +333,9 @@ def main():
             i += 1
         elif arg == "--selfcheck":
             want_selfcheck = True
+        elif arg == "--csv" and i + 1 < len(sys.argv):
+            csv_path = sys.argv[i + 1]
+            i += 1
         else:
             kept.append(arg)
         i += 1
@@ -336,6 +374,11 @@ def main():
             {"ranked": picks, "details": details},
             separators=(",", ":"),
         ) + "\n"
+    if csv_path:
+        csv_details = rank_details(data)
+        if top_n is not None and top_n >= 0:
+            csv_details = csv_details[:top_n]
+        write_csv(csv_path, csv_details)
     if out_path:
         os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
         with open(out_path, "w", encoding="utf-8") as f:

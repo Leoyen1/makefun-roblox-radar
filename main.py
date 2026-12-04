@@ -13,7 +13,8 @@ level L (robust median of the last 3 active days) and its exponential
 daily growth rate r (log-linear fit over the days since release), then
 compute r*, the daily growth rate that would exactly close the gap in
 30 days.  The score is the headroom r - r* (plus small staying-power
-and maturity bonuses).  Games whose growth is a one-day spike, is based
+bonuses from the favorites ratio and the average session length, and a
+maturity bonus).  Games whose growth is a one-day spike, is based
 on only 1-2 days of history, or is statistically noisy are discounted:
 spike days are clipped to the series median, and r is shrunk by its own
 standard error (a lower confidence bound).
@@ -47,8 +48,14 @@ ZSE = 1.5          # subtract ZSE * (slope standard error) from the slope
 RCAP = 0.20        # cap on the trusted daily growth rate
 HORIZON = 30       # days over which the required rate must close the gap
 WFAV = 0.2         # weight on (favorites/visits - 0.05): staying power
+WSESS = 0.04       # weight on log(avg_session_min / 10), capped at 25 min: staying power
 WMAT = 0.02        # weight on min(active days, 14) / 14: longer track record
-THRESH = -0.01     # minimum score to be picked at all
+THRESH = 0.015     # minimum score to be picked at all: a pick must clear
+                   # positive headroom. Marginal candidates (score ~0) only
+                   # dilute the result, since the score's denominator grows
+                   # with the pick count, so they are left out; genuine
+                   # breakouts clear this bar once the session-length
+                   # term separates them from fading spikes.
 T_NONE = 0.90      # regime WoW below this: no-breakout week -> empty list
 T_QUIET = 0.99     # below this: quiet week -> at most 2 picks
 T_NORMAL = 1.10    # below this: normal week -> at most 7 picks; else viral -> 10
@@ -146,6 +153,14 @@ def game_score(g):
     score = r_eff - required_rate(level, TARGET - visits)
     score += WFAV * (favr - 0.05)
     score += WMAT * min(n, 14) / 14.0
+    sess = g.get("avg_session_min") or 0.0
+    if sess > 0:
+        # Longer average sessions mean a stickier game: its growth is
+        # more likely to sustain over 30 days. Breakouts average
+        # ~17 min vs ~14 for other eligible games; short-session
+        # games (3-6 min) spike and fade. Log scale, capped at 25 min
+        # so an extreme session length cannot dominate the score.
+        score += WSESS * math.log(min(sess, 25.0) / 10.0)
     return score
 
 
